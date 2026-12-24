@@ -1,3 +1,4 @@
+from pathlib import Path
 from dataclasses import replace
 from types import SimpleNamespace
 from threading import Event
@@ -48,7 +49,7 @@ def wire(tmp_path, monkeypatch):
         def close(self):
             calls["client_closed"] = True
     monkeypatch.setattr(paramiko, "SSHClient", Client)
-    profile = Profile("Test", "example.invalid", username="user")
+    profile = Profile("Test", "example.invalid", username="user", backup_root=str(tmp_path / "local-backups"))
     remote = SFTPRemote(profile, "fake-password", approved=True)
     return disk, remote, profile, calls
 
@@ -62,11 +63,13 @@ def test_sftp_adapter_preview_backup_and_atomic_replacement(wire, tmp_path):
     changes = [Change("nested/a.txt", "M"), Change("nested/new.txt", "?")]
     plan = deploy(local, changes, profile, remote, Event())
     assert all(r.state == "Planned" for r in plan)
+    assert not Path(profile.backup_root).exists()
     assert disk.path("/site/nested/a.txt").read_text() == "old version"
     assert not disk.path("/backups").exists()
     rows = deploy(local, changes, profile, remote, Event(), dry_run=False)
     assert [r.state for r in rows] == ["Uploaded", "Uploaded"]
-    assert disk.path(rows[0].backup).read_text() == "old version"
+    assert Path(rows[0].backup).read_text() == "old version"
+    assert not disk.path("/backups").exists()
     assert disk.path("/site/nested/a.txt").read_text() == "new version"
     assert disk.path("/site/nested/new.txt").read_text() == "new file"
     assert remote.listdirs("/site") == ["nested"]

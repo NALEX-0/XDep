@@ -230,8 +230,8 @@ class Window(QMainWindow):
         self.dirs.clear()
         p = self.current_profile()
         if p:
-            backup = p.backup_root or "Disabled"
-            self.connection_detail.setText(f"{p.username}@{p.host}:{p.port} · Target: {p.remote_root} · Backups: {backup}")
+            backup = str(Path(p.backup_root).expanduser()) if p.backup_root else "Disabled"
+            self.connection_detail.setText(f"{p.username}@{p.host}:{p.port} · Target: {p.remote_root} · Local backups: {backup}")
             self.statusBar().showMessage("Click Connect to test SFTP and browse")
         else:
             self.connection_detail.setText("Configure connections in the project .env and click Refresh connections")
@@ -385,7 +385,7 @@ class Window(QMainWindow):
         return profile, str(root), tuple(stamps)
 
     def confirm_upload(self, profile, count):
-        backup = f"Back up existing files to: {profile.backup_root}" if profile.backup_root else "Backups are DISABLED for this connection. Existing files will be overwritten without a backup."
+        backup = f"Download existing server files to this Mac: {Path(profile.backup_root).expanduser()}" if profile.backup_root else "Backups are DISABLED for this connection. Existing files will be overwritten without a backup."
         answer = QMessageBox.question(
             self, "Upload selected files?",
             f"Upload {count} files to {profile.username}@{profile.host}:{profile.port}\n"
@@ -454,7 +454,7 @@ class Window(QMainWindow):
         self.statusBar().showMessage(path)
 
     def show_result(self, result):
-        detail = result.detail + (f" · Backup: {result.backup}" if result.backup else "")
+        detail = result.detail + (f" · Local backup: {result.backup}" if result.backup else "")
         self.log.appendPlainText(f"{result.state}: {result.path}" + (f" — {detail}" if detail else ""))
 
     def review_host_key(self, failure):

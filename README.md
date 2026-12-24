@@ -28,7 +28,7 @@ WATCHER_DIRECTORY='/public_html/laravel_watcher'
 WATCHER_PORT=22
 
 # Optional; omit this entry to disable backups.
-WATCHER_BACKUP_DIRECTORY='/private-backups/watcher'
+WATCHER_LOCAL_BACKUP_DIRECTORY='~/Documents/XDep Backups/WATCHER'
 
 OTHER_HOST='another.invalid'
 OTHER_USER='anotheruser'
@@ -44,7 +44,7 @@ The file must be readable by the app. No owner or `chmod 600` restriction is imp
 
 Loading or refreshing `.env` **never connects to a server**.
 
-1. Select a connection. The app shows its host, user, deployment folder and backup setting.
+1. Select a connection. The app shows its host, user, deployment folder and local backup setting.
 2. Click **Connect** to authenticate over SFTP and list the server's root folders. This is read-only and does not upload files.
 3. For an unknown server, compare the displayed SHA256 host-key fingerprint with your hosting provider's fingerprint. Trust it only after verification, then click **Connect** again. XDep saves approved public host keys in its application data folder. Existing trusted SSH host keys are also recognized. Changed keys are rejected, not silently replaced.
 4. Browse remote directories by double-clicking folders or using **Up**. The deployment destination remains the `_DIRECTORY` value from `.env`.
@@ -58,12 +58,16 @@ Each operation uses a short-lived SFTP session that closes afterward. A successf
 
 **Backups are optional, as requested.**
 
-- With `NAME_BACKUP_DIRECTORY` set, XDep must finish the old file's backup before replacing it. A backup failure blocks that file's upload.
+- With `NAME_LOCAL_BACKUP_DIRECTORY` set, XDep downloads the existing server file to that local folder on your Mac before replacing it. The download is written to a temporary local file, flushed to disk, and renamed into place before uploading the replacement. A failed or cancelled backup blocks that file’s upload.
 - If the entry is missing or empty, existing files are overwritten **without backup**. The app shows this state in the connection details, preview results, and upload confirmation.
-- A configured backup folder must be an absolute path separate from, and not nested within, the deployment folder. Choose a location outside publicly served website directories.
-- Backup layout is `<backup-directory>/<connection-and-target-hash>/<unique-run-id>/<relative-file-path>`. Runs are unique and backups are never automatically deleted.
+- The backup folder is local: use an absolute path or `~/` for your home folder. Missing folders are created during uploads. Prefer a location outside your Git repositories. No backup folders or backup files are created on the SFTP server.
+- Local backup layout is `<local-backup-directory>/<connection-and-target-hash>/<unique-run-id>/<relative-file-path>`. Runs are unique and backups are never automatically deleted.
 
-Uploads go to temporary sibling files and replace destinations with the SFTP server's POSIX rename extension. If the server lacks atomic replacement, uploads fail rather than deleting destinations first. Backup or cancelled-upload temporary files may remain if the server denies cleanup or the connection drops. Automated rollback and metadata-preserving restore are not included.
+Uploads go to temporary sibling files and replace destinations with the SFTP server's POSIX rename extension. If the server lacks atomic replacement, uploads fail rather than deleting destinations first. Incomplete local backup files are cleaned up where possible. Cancelled-upload temporary files may remain on the server if it denies cleanup or the connection drops. Automated rollback and metadata-preserving restore are not included.
+
+New server files do not need backups. Preview is read-only and creates no local backup files or folders. Each file result shows the exact local backup path, including when a later upload fails. Existing remote backups from earlier XDep versions are left unchanged.
+
+**Migration:** replace the old `NAME_BACKUP_DIRECTORY` entry in your real `.env` with `NAME_LOCAL_BACKUP_DIRECTORY` and choose a Mac folder. A nonempty old setting without a new setting produces a configuration error instead of silently reusing a server path locally. An empty or omitted new setting disables backups. Click **Refresh connections** after editing `.env`.
 
 ## Git behavior
 
@@ -92,7 +96,7 @@ Tests block Python network connections and use only synthetic credentials, tempo
 - `repositories.py`: named local repositories and last selection, saved atomically as `repositories.json` in the project root during development. The file is ignored by Git. A valid old application-data list is copied on startup only if no project file exists; the old file is retained and an existing project file takes precedence. Corrupt saved data is preserved for review.
 - `hostkeys.py`: explicit host-key fingerprint review and atomic storage of approved public keys.
 - `git.py`: NUL-delimited Git inspection and local file eligibility.
-- `transfer.py`: password-only SFTP adapter, local test adapter, backups and file upload engine.
+- `transfer.py`: password-only SFTP adapter, local test adapter, local backup downloads and file upload engine.
 - `demo.py`: disposable local-only demonstration.
 
 SSH key authentication and SSH agent discovery are disabled. Server identity host keys are still verified; these are distinct from user authentication keys. Application data, including approved server keys, normally lives at `~/Library/Application Support/XDep/XDep`.

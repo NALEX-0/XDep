@@ -15,7 +15,7 @@ def setup(tmp_path):
     remote = LocalRemote(tmp_path / "remote")
     remote.mkdirs("/site/nested")
     remote.path("/site/nested/a.txt").write_bytes(b"old")
-    return root, remote, Profile("Test"), [Change("nested/a.txt", "M")]
+    return root, remote, Profile("Test", backup_root=str(tmp_path / "backups")), [Change("nested/a.txt", "M")]
 
 
 def run(setup, **kwargs):
@@ -28,6 +28,7 @@ def test_dry_run_no_remote_writes(setup):
     before = {str(p): p.read_bytes() for p in remote.root.rglob("*") if p.is_file()}
     results = run(setup)
     assert results[0].state == "Planned"
+    assert not Path(setup[2].backup_root).exists()
     assert {str(p): p.read_bytes() for p in remote.root.rglob("*") if p.is_file()} == before
     assert not remote.path("/backups").exists()
 
@@ -36,11 +37,13 @@ def test_backup_before_overwrite_and_unique_runs(setup):
     root, remote, _, _ = setup
     first = run(setup, dry_run=False)[0]
     assert first.state == "Uploaded"
-    assert remote.path(first.backup).read_bytes() == b"old"
+    assert Path(first.backup).read_bytes() == b"old"
+    assert Path(first.backup).is_relative_to(Path(setup[2].backup_root))
+    assert not remote.path("/backups").exists()
     assert remote.path("/site/nested/a.txt").read_bytes() == (root / "nested/a.txt").read_bytes()
     second = run(setup, dry_run=False)[0]
     assert first.backup != second.backup
-    assert remote.path(first.backup).read_bytes() == b"old"
+    assert Path(first.backup).read_bytes() == b"old"
 
 
 def test_new_nested_file_and_empty_file(setup):
@@ -56,11 +59,11 @@ def test_new_nested_file_and_empty_file(setup):
 def test_cancellation_during_upload_preserves_destination(setup):
     _, remote, _, _ = setup
     cancel = Event()
-    rows = run(setup, dry_run=False, cancel=cancel, progress=lambda *args: cancel.set())
+    rows = run(setup, dry_run=False, cancel=cancel, progress=lambda done, total, path: cancel.set() if not path.startswith("Backing up locally:") else None)
     assert rows[0].state == "Cancelled"
     assert remote.path("/site/nested/a.txt").read_bytes() == b"old"
     assert not list(remote.root.rglob("*.tmp"))
-    assert remote.path(rows[0].backup).read_bytes() == b"old"
+    assert Path(rows[0].backup).read_bytes() == b"old"
 
 
 def test_cancelled_before_start_marks_all_pending(setup):
@@ -71,12 +74,10 @@ def test_cancelled_before_start_marks_all_pending(setup):
 
 def test_backup_failure_blocks_overwrite(setup, monkeypatch):
     _, remote, _, _ = setup
-    original = remote.open
-    def failing(path, mode):
-        if path.startswith("/backups"):
-            raise PermissionError("backup denied")
-        return original(path, mode)
-    monkeypatch.setattr(remote, "open", failing)
+    import xdep.transfer as transfer
+    def failing(fd):
+        raise OSError("Local backup disk full")
+    monkeypatch.setattr(transfer.os, "fsync", failing)
     assert run(setup, dry_run=False)[0].state == "Failed"
     assert remote.path("/site/nested/a.txt").read_bytes() == b"old"
 
@@ -123,7 +124,7 @@ def test_profiles_nonsecret_atomic_persistence(tmp_path):
     assert "password" not in json.loads(store.path.read_text())["profiles"][0]
     assert store.path.stat().st_mode & 0o777 == 0o600
     with pytest.raises(ValueError):
-        store.save([Profile("Bad", backup_root="/site/backups")])
+        store.save([Profile("Bad", backup_root="relative/backups")])
     assert store.load()[0].name == "Test"
 
 
@@ -144,7 +145,7 @@ def test_cancel_during_backup_leaves_original_and_no_partial(setup, monkeypatch)
     original = remote.open
     def opening(path, mode):
         stream = original(path, mode)
-        if path.startswith("/backups"):
+        if path == "/site/nested/a.txt" and mode == "rb":
             cancel.set()
         return stream
     monkeypatch.setattr(remote, "open", opening)
@@ -152,7 +153,7 @@ def test_cancel_during_backup_leaves_original_and_no_partial(setup, monkeypatch)
     assert row.state == "Cancelled"
     assert row.backup == ""
     assert remote.path("/site/nested/a.txt").read_bytes() == b"old"
-    assert not list(remote.root.rglob("*.partial-*"))
+    assert not list(Path(setup[2].backup_root).rglob("*.partial"))
 
 
 def test_sftp_authentication_disables_keys_and_rejects_unknown_hosts(monkeypatch):
@@ -197,3 +198,60 @@ def test_optional_backups_overwrite_without_creating_backup_folder(setup):
     assert "disabled" in rows[0].detail.lower()
     assert remote.path("/site/nested/a.txt").read_bytes() == (root / "nested/a.txt").read_bytes()
     assert not remote.path("/backups").exists()
+
+
+def test_backup_download_does_not_create_any_remote_backup_files(setup, monkeypatch):
+    root, remote, profile, changes = setup
+    original_open, original_mkdirs = remote.open, remote.mkdirs
+    writes = []
+    def opening(path, mode):
+        if "w" in mode:
+            writes.append(path)
+            assert path.startswith("/site/")
+        return original_open(path, mode)
+    def mkdirs(path):
+        assert path.startswith("/site")
+        return original_mkdirs(path)
+    monkeypatch.setattr(remote, "open", opening)
+    monkeypatch.setattr(remote, "mkdirs", mkdirs)
+    row = run(setup, dry_run=False)[0]
+    assert row.state == "Uploaded"
+    assert Path(row.backup).read_bytes() == b"old"
+    assert len(writes) == 1 and writes[0].endswith(".tmp")
+
+
+def test_unwritable_local_destination_blocks_remote_overwrite(setup):
+    from dataclasses import replace
+    root, remote, profile, changes = setup
+    blocker = Path(profile.backup_root)
+    blocker.write_text("Not a directory")
+    row = deploy(root, changes, profile, remote, Event(), dry_run=False)[0]
+    assert row.state == "Failed" and not row.backup
+    assert remote.path("/site/nested/a.txt").read_bytes() == b"old"
+    assert not list(remote.root.rglob("*.tmp"))
+
+
+def test_local_backup_failure_cleans_partial_file(setup, monkeypatch):
+    import xdep.transfer as transfer
+    def failure(fd):
+        raise OSError("Disk full")
+    monkeypatch.setattr(transfer.os, "fsync", failure)
+    row = run(setup, dry_run=False)[0]
+    assert row.state == "Failed" and not row.backup
+    assert not list(Path(setup[2].backup_root).rglob("*.partial"))
+    assert setup[1].path("/site/nested/a.txt").read_bytes() == b"old"
+
+
+def test_cancel_mid_download_removes_partial_local_backup(setup):
+    root, remote, profile, changes = setup
+    original = b"server content" * 20000
+    remote.path("/site/nested/a.txt").write_bytes(original)
+    cancel = Event()
+    def progress(done, total, path):
+        if path.startswith("Backing up locally:"):
+            cancel.set()
+    row = run(setup, dry_run=False, cancel=cancel, progress=progress)[0]
+    assert row.state == "Cancelled" and row.backup == ""
+    assert not [p for p in Path(profile.backup_root).rglob("*") if p.is_file()]
+    assert remote.path("/site/nested/a.txt").read_bytes() == original
+    assert not list(remote.root.rglob("*.tmp"))

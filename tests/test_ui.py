@@ -197,7 +197,7 @@ def test_upload_confirmation_explains_backup_state(tmp_path, monkeypatch):
     assert not window.confirm_upload(window.current_profile(), 2)
     assert "DISABLED" in messages[-1]
     assert not window.confirm_upload(replace(window.current_profile(), backup_root="/archive"), 2)
-    assert "Back up existing files to: /archive" in messages[-1]
+    assert "Download existing server files to this Mac: /archive" in messages[-1]
     window.close()
 
 

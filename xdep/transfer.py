@@ -186,10 +186,31 @@ def copy_stream(source, target, cancel, progress=lambda count: None):
         progress(len(block))
 
 
+def save_local_backup(remote, destination, base, relative, cancel, progress):
+    """Download the original into a durable local file before remote writes."""
+    relative = PurePosixPath(relative)
+    if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+        raise ValueError("Unsafe backup path")
+    candidate = base.joinpath(*relative.parts)
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=candidate.parent, prefix=".xdep-backup-", suffix=".partial")
+    try:
+        with os.fdopen(fd, "wb") as saved:
+            with remote.open(destination, "rb") as old:
+                copy_stream(old, saved, cancel, progress)
+            saved.flush()
+            os.fsync(saved.fileno())
+        check_cancel(cancel)
+        os.replace(temporary, candidate)
+        return str(candidate)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def deploy(root, changes, profile, remote, cancel: Event, *, dry_run=True,
            progress=lambda done, total, path: None, result=lambda row: None,
            expected_stamps=None):
-    """No remote deletions; configured backups must complete before overwrite.
+    """No remote deletions; configured local backups must complete before overwrite.
 
     Cancellation is cooperative. A completed file remains deployed; later files
     are cancelled. Temporary uploads never replace the destination on failure.
@@ -198,7 +219,7 @@ def deploy(root, changes, profile, remote, cancel: Event, *, dry_run=True,
     profile.validate()
     run_id = uuid.uuid4().hex
     namespace = hashlib.sha256(f"{profile.host}:{profile.port}:{profile.username}:{profile.remote_root}".encode()).hexdigest()[:16]
-    backup_base = join(profile.backup_root, namespace + "/" + run_id) if profile.backup_root else ""
+    backup_base = Path(profile.backup_root).expanduser().resolve() / namespace / run_id if profile.backup_root else None
     results = []
     total = 0
     for change in changes:
@@ -222,7 +243,7 @@ def deploy(root, changes, profile, remote, cancel: Event, *, dry_run=True,
                 if dry_run:
                     done += source.stat().st_size
                     progress(done, total, change.path)
-                    row = Result(change.path, "Planned", ("Back up and overwrite" if backup_base else "Overwrite without backup") if exists else "Create new file")
+                    row = Result(change.path, "Planned", ("Back up locally and overwrite" if backup_base else "Overwrite without backup") if exists else "Create new file")
                 else:
                     # Snapshot before any remote writes; avoids mid-upload edits.
                     with tempfile.TemporaryFile() as snapshot:
@@ -236,17 +257,10 @@ def deploy(root, changes, profile, remote, cancel: Event, *, dry_run=True,
                             raise ValueError("Local file changed while preparing upload; scan again")
                         snapshot.seek(0)
                         if exists and backup_base:
-                            candidate = join(backup_base, change.path)
-                            remote.mkdirs(str(PurePosixPath(candidate).parent))
-                            partial_backup = candidate + ".partial-" + uuid.uuid4().hex
-                            try:
-                                with remote.open(destination, "rb") as old, remote.open(partial_backup, "wb") as saved:
-                                    copy_stream(old, saved, cancel)
-                                check_cancel(cancel)
-                                remote.replace(partial_backup, candidate)
-                                backup = candidate
-                            finally:
-                                remote.remove(partial_backup)
+                            backup = save_local_backup(
+                                remote, destination, backup_base, change.path, cancel,
+                                lambda count: progress(done, total, f"Backing up locally: {change.path}"),
+                            )
                         remote.mkdirs(str(PurePosixPath(destination).parent))
                         temporary = destination + ".xdep-" + uuid.uuid4().hex + ".tmp"
                         def advance(count):

@@ -63,7 +63,7 @@ def load_connections(filename) -> list:
     import re
     from .profiles import Profile
     values = read_values(filename)
-    suffixes = ("_HOST", "_USER", "_PASSWORD", "_DIRECTORY", "_PORT", "_BACKUP_DIRECTORY")
+    suffixes = ("_HOST", "_USER", "_PASSWORD", "_DIRECTORY", "_PORT", "_LOCAL_BACKUP_DIRECTORY", "_BACKUP_DIRECTORY")
     names = set()
     for key in values:
         for suffix in sorted(suffixes, key=len, reverse=True):
@@ -84,12 +84,15 @@ def load_connections(filename) -> list:
             port = int(values.get(f"{name}_PORT", "22"))
         except (TypeError, ValueError):
             raise ValueError(f"{name}_PORT must be a number") from None
+        local_backup_key = f"{name}_LOCAL_BACKUP_DIRECTORY"
+        if values.get(f"{name}_BACKUP_DIRECTORY") and local_backup_key not in values:
+            raise ValueError(f"Replace {name}_BACKUP_DIRECTORY with {local_backup_key} and choose a folder on this Mac")
         profile = Profile(name, values[f"{name}_HOST"], port, values[f"{name}_USER"],
-                          values[f"{name}_DIRECTORY"], values.get(f"{name}_BACKUP_DIRECTORY") or "",
+                          values[f"{name}_DIRECTORY"], str(Path(values[local_backup_key]).expanduser()) if values.get(local_backup_key) else "",
                           str(Path(filename).expanduser().resolve()), f"{name}_PASSWORD")
         try:
             profile.validate()
         except ValueError:
-            raise ValueError(f"Invalid settings for {name}: check the port and separate absolute deployment/backup directories") from None
+            raise ValueError(f"Invalid settings for {name}: check the port, absolute remote directory, and absolute local backup directory") from None
         profiles.append(profile)
     return profiles

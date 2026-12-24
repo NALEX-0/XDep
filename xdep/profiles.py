@@ -14,7 +14,7 @@ class Profile:
     port: int = 22
     username: str = ""
     remote_root: str = "/site"
-    backup_root: str = "/backups"
+    backup_root: str = ""
     credential_file: str = ""
     password_variable: str = "XDEP_PASSWORD"
 
@@ -29,10 +29,10 @@ class Profile:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.password_variable):
             raise ValueError("Enter a valid password variable name")
         remote_path(self.remote_root)
-        site = remote_path(self.remote_root).rstrip("/")
-        backup = remote_path(self.backup_root).rstrip("/") if self.backup_root else None
-        if backup is not None and (site == backup or backup.startswith(site + "/") or site.startswith(backup + "/")):
-            raise ValueError("Backup and deployment folders must be separate, non-nested paths")
+        if self.backup_root:
+            if "\x00" in self.backup_root or not Path(self.backup_root).expanduser().is_absolute():
+                raise ValueError("Local backup directory must be an absolute path or start with ~/")
+
 
 
 class ProfileStore:

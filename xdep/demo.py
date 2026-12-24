@@ -38,7 +38,7 @@ def main():
     parent = Path(tempfile.mkdtemp(prefix="xdep-demo-"))
     root = create_demo(parent)
     env = parent / ".env"
-    env.write_text("DEMO_HOST=demo.invalid\nDEMO_USER=demo\nDEMO_PASSWORD=mock-only\nDEMO_DIRECTORY=/site\nDEMO_BACKUP_DIRECTORY=/backups\n")
+    env.write_text(f"DEMO_HOST=demo.invalid\nDEMO_USER=demo\nDEMO_PASSWORD=mock-only\nDEMO_DIRECTORY=/site\nDEMO_LOCAL_BACKUP_DIRECTORY={parent / 'backups'}\n")
     remote = LocalRemote(parent / "remote")
     remote.mkdirs("/site/assets")
     remote.path("/site/assets/style.css").write_text("body { color: black; }\n")
