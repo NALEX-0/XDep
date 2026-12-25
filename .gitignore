@@ -8,3 +8,7 @@ __pycache__/
 !.env.example
 
 /repositories.json
+
+/build/
+/dist/
+/.venv-build/

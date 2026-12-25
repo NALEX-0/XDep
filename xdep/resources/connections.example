@@ -1,0 +1,12 @@
+# XDep connections. Edit this file, save it, then click Refresh connections.
+# Uncomment and fill in one group for each server. Prefixes become names.
+# Passwords are plaintext in this file. No connection is made on startup.
+#
+# WEBSITE_HOST='your-server.example'
+# WEBSITE_USER='your-user'
+# WEBSITE_PASSWORD='your-password'
+# WEBSITE_DIRECTORY='/public_html/website'
+# WEBSITE_PORT=22
+#
+# Optional local backup folder; omit or leave empty to disable backups.
+# WEBSITE_LOCAL_BACKUP_DIRECTORY='~/Documents/XDep Backups/WEBSITE'

@@ -2,6 +2,7 @@
 from pathlib import Path
 from threading import Event
 import sys
+import subprocess
 
 from PySide6.QtCore import Qt, QThread, Signal, QStandardPaths
 from PySide6.QtWidgets import (
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 from .git import scan, safe_file, repository_root
 from .repositories import Repository, RepositoryStore
+from .paths import AppPaths
 from .credentials import load_connections, read_password
 from .transfer import SFTPRemote, deploy
 from .hostkeys import UnknownHostKey, trust_host_key
@@ -81,7 +83,7 @@ class RepositoryDialog(QDialog):
 
 
 class Window(QMainWindow):
-    def __init__(self, data_dir=None, *, project_root=None, remote_factory=None):
+    def __init__(self, data_dir=None, *, project_root=None, remote_factory=None, packaged=None):
         super().__init__()
         self.setWindowTitle("XDep")
         self.resize(1080, 880)
@@ -89,10 +91,12 @@ class Window(QMainWindow):
         self.project_root = Path(project_root) if project_root is not None else (
             Path(__file__).resolve().parent.parent if data_dir is None else self.data_dir / "project"
         )
-        self.source_file = str(self.project_root / ".env")
+        self.paths = AppPaths.choose(self.data_dir, self.project_root, packaged=packaged)
+        self.paths.initialize()
+        self.source_file = str(self.paths.connections)
         self.remote_factory = remote_factory
         self.demo_mode = remote_factory is not None
-        self.repository_store = RepositoryStore(self.project_root / "repositories.json")
+        self.repository_store = RepositoryStore(self.paths.repositories)
         self.repository_error = ""
         try:
             self.repository_store.migrate_from(self.data_dir / "repositories.json")
@@ -114,6 +118,29 @@ class Window(QMainWindow):
         if self.repository_error:
             self.log.appendPlainText("Saved repositories need review; the file will not be overwritten: " + self.repository_error)
         self.refresh_connections()
+        if self.paths.packaged:
+            self.add_settings_menu()
+
+    def add_settings_menu(self):
+        settings = self.menuBar().addMenu("Settings")
+        settings.addAction("Edit connections…", self.edit_connections)
+        settings.addAction("Open settings folder", self.open_settings_folder)
+
+    def edit_connections(self):
+        self.paths.initialize()
+        if sys.platform == "darwin":
+            result = subprocess.run(["/usr/bin/open", "-a", "TextEdit", self.source_file], capture_output=True)
+            if result.returncode:
+                self.warning("Could not open the connections file. Open it from the settings folder.")
+        else:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.source_file))
+
+    def open_settings_folder(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.paths.config_dir)))
 
     def button(self, text, callback, layout):
         button = QPushButton(text)
@@ -207,7 +234,7 @@ class Window(QMainWindow):
         self.connected_profile = None
         self.preview_signature = None
         filename = self.source_file
-        self.start_job(lambda job: load_connections(filename), "connections")
+        self.start_job(lambda job: load_connections(filename, allow_empty=self.paths.packaged), "connections")
 
     def current_profile(self):
         index = self.profile_box.currentIndex()
@@ -234,7 +261,7 @@ class Window(QMainWindow):
             self.connection_detail.setText(f"{p.username}@{p.host}:{p.port} · Target: {p.remote_root} · Local backups: {backup}")
             self.statusBar().showMessage("Click Connect to test SFTP and browse")
         else:
-            self.connection_detail.setText("Configure connections in the project .env and click Refresh connections")
+            self.connection_detail.setText("Use Settings → Edit connections, then Refresh connections" if self.paths.packaged else "Configure connections in the project .env and click Refresh connections")
             self.statusBar().showMessage("No connections loaded")
 
     def current_repository(self):

@@ -302,3 +302,22 @@ def test_invalid_git_directory_does_not_add_a_repository(tmp_path, monkeypatch):
     assert "Error:" in window.log.toPlainText()
     assert not calls
     window.close()
+
+
+def test_packaged_first_run_uses_external_settings_without_connecting(tmp_path, monkeypatch):
+    bundle = tmp_path / "XDep.app"
+    bundle.mkdir()
+    (bundle / ".env").write_text("PRIVATE_DEVELOPMENT_MARKER")
+    (bundle / "repositories.json").write_text("PRIVATE_REPOSITORY_MARKER")
+    calls = []
+    monkeypatch.setattr("xdep.app.SFTPRemote", lambda *a, **k: calls.append(a))
+    window = Window(tmp_path / "settings", project_root=bundle, packaged=True)
+    wait(window)
+    assert window.source_file == str(tmp_path / "settings/.env")
+    assert window.repository_store.path == tmp_path / "settings/repositories.json"
+    assert window.current_profile() is None
+    assert "Error:" not in window.log.toPlainText()
+    assert "PRIVATE" not in Path(window.source_file).read_text()
+    assert not calls
+    assert any(action.text() == "Settings" for action in window.menuBar().actions())
+    window.close()

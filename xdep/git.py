@@ -4,6 +4,8 @@ from pathlib import Path
 import os
 import stat
 import subprocess
+import shutil
+import sys
 
 
 @dataclass(frozen=True)
@@ -15,8 +17,24 @@ class Change:
     reason: str = ""
 
 
+def git_executable():
+    candidates = [shutil.which("git")]
+    if sys.platform == "darwin":
+        candidates += ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
+    for candidate in dict.fromkeys(candidates):
+        if not candidate or not os.access(candidate, os.X_OK):
+            continue
+        if sys.platform == "darwin" and candidate == "/usr/bin/git":
+            # Avoid triggering the system's Command Line Tools install dialog.
+            tools = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True)
+            if tools.returncode:
+                continue
+        return candidate
+    raise ValueError("Git is required to scan repositories. Install Git or Apple's Command Line Tools, then restart XDep.")
+
+
 def git(root: Path, *args: str) -> bytes:
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    proc = subprocess.run([git_executable(), "-C", str(root), *args], capture_output=True)
     if proc.returncode:
         raise ValueError(proc.stderr.decode(errors="replace").removesuffix("\n"))
     return proc.stdout
@@ -44,7 +62,7 @@ def safe_file(root: Path, relative: str) -> Path:
 def scan(folder: Path) -> tuple[Path, list[Change]]:
     root = repository_root(folder)
     # Diff HEAD directly: staged changes reverted in the working tree disappear.
-    has_head = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode == 0
+    has_head = subprocess.run([git_executable(), "-C", str(root), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode == 0
     args = ("diff", "--name-status", "-z", "--find-renames", "HEAD", "--") if has_head else ("diff", "--cached", "--name-status", "-z", "--")
     tokens = git(root, *args).split(b"\0")
     rows = []

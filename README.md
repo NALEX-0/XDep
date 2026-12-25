@@ -2,7 +2,13 @@
 
 A macOS Python + PySide6 desktop application for reviewing local Git changes and uploading selected files over password-authenticated SFTP.
 
-## Start
+## Downloadable macOS app
+
+Release preparation is on `release/macos-distribution`. The builder creates a standalone `.app`, ZIP and optional DMG containing Python and the desktop dependencies. The current preview is Apple Silicon, macOS 14+, and is not Developer ID signed or notarized. Git must be installed separately.
+
+See [the release guide](docs/RELEASING.md) for building, signing, notarization and clean-Mac validation. No public release has been uploaded.
+
+## Start from source
 
 ```sh
 python3 -m venv .venv
@@ -14,7 +20,7 @@ After setup, double-click `Launch XDep.command` in Finder. The working directory
 
 ## One configuration file
 
-XDep always reads **`.env` in this project's root**, beside `pyproject.toml`. It reads it on every startup. Click **Refresh connections** after editing it. There is no file chooser and no remembered alternative file. Legacy settings/profile files are left intact but are not used.
+Source/development runs read **`.env` in this project’s root**, beside `pyproject.toml`. Downloaded `.app` builds read `.env` from the writable Application Support folder instead, normally `~/Library/Application Support/XDep/XDep/.env`. Use **Settings → Edit connections…** in a packaged app. It creates a commented template on first launch, never overwriting existing settings. Both versions read the file on every startup. Click **Refresh connections** after editing it. There is no file chooser and no remembered alternative file. Legacy settings/profile files are left intact but are not used.
 
 Each prefix becomes a connection name:
 
@@ -93,7 +99,7 @@ Tests block Python network connections and use only synthetic credentials, tempo
 - `app.py`: native Qt widgets, one root `.env`, explicit Connect/preview/upload actions, and background workers.
 - `credentials.py`: named connection discovery and literal password reads.
 - `profiles.py`: non-secret profile model; legacy persistence remains available internally.
-- `repositories.py`: named local repositories and last selection, saved atomically as `repositories.json` in the project root during development. The file is ignored by Git. A valid old application-data list is copied on startup only if no project file exists; the old file is retained and an existing project file takes precedence. Corrupt saved data is preserved for review.
+- `repositories.py`: named local repositories and last selection, saved atomically as `repositories.json` in the project root during development, and in Application Support for packaged apps. The file is ignored by Git. A valid old application-data list is copied on startup only if no project file exists; the old file is retained and an existing project file takes precedence. Corrupt saved data is preserved for review.
 - `hostkeys.py`: explicit host-key fingerprint review and atomic storage of approved public keys.
 - `git.py`: NUL-delimited Git inspection and local file eligibility.
 - `transfer.py`: password-only SFTP adapter, local test adapter, local backup downloads and file upload engine.
@@ -103,6 +109,6 @@ SSH key authentication and SSH agent discovery are disabled. Server identity hos
 
 Cancellation is cooperative and cannot undo completed uploads. Individual network operations have timeouts. Files are snapshotted before upload and checked against preview metadata. Do not run concurrent deployments to the same destination: SFTP provides no transaction spanning backup and replacement. Uploaded files receive the server's normal permissions for newly created temporary files; original permissions and other metadata are not preserved.
 
-No remote file content comparison, cloud backend, CI/CD, remote site deletion, automatic backup cleanup or automatic rollback is included. This is a runnable Python app, not a signed/notarized macOS `.app` bundle.
+No remote file content comparison, cloud backend, CI/CD, remote site deletion, automatic backup cleanup or automatic rollback is included. The packaging scripts now build a macOS `.app`; public distribution still requires the signing, notarization and validation described in the release guide.
 
 References: [Paramiko SSH client](https://docs.paramiko.org/en/stable/api/client.html), [host keys](https://docs.paramiko.org/en/stable/api/hostkeys.html), [SFTP](https://docs.paramiko.org/en/stable/api/sftp.html), [Git diff](https://git-scm.com/docs/git-diff), [Qt threads](https://doc.qt.io/qtforpython-6/PySide6/QtCore/QThread.html).

@@ -4,6 +4,7 @@ import io
 import os
 import stat
 import subprocess
+from .git import git_executable
 
 
 def read_values(filename) -> dict:
@@ -16,13 +17,17 @@ def read_values(filename) -> dict:
         raise ValueError("Credential file cannot be a symbolic link")
     # Project-local credentials are allowed only when untracked and ignored.
     try:
-        probe = subprocess.run(["git", "-C", str(path.parent), "rev-parse", "--is-inside-work-tree"], capture_output=True, timeout=5)
+        git_command = git_executable()
+    except ValueError:
+        git_command = None
+    try:
+        probe = subprocess.run([git_command, "-C", str(path.parent), "rev-parse", "--is-inside-work-tree"], capture_output=True, timeout=5) if git_command else None
     except subprocess.TimeoutExpired:
         raise ValueError("Could not check the credential file Git status") from None
-    if probe.returncode == 0 and probe.stdout.strip() == b"true":
+    if probe is not None and probe.returncode == 0 and probe.stdout.strip() == b"true":
         try:
             ignored = subprocess.run(
-                ["git", "-C", str(path.parent), "check-ignore", "--quiet", "--", path.name],
+                [git_command, "-C", str(path.parent), "check-ignore", "--quiet", "--", path.name],
                 capture_output=True, timeout=5,
             )
         except subprocess.TimeoutExpired:
@@ -58,7 +63,7 @@ def read_password(profile) -> str:
     return password
 
 
-def load_connections(filename) -> list:
+def load_connections(filename, *, allow_empty=False) -> list:
     """Build non-secret profiles from PREFIX_HOST/USER/PASSWORD/DIRECTORY."""
     import re
     from .profiles import Profile
@@ -73,6 +78,8 @@ def load_connections(filename) -> list:
                     names.add(name)
                 break
     if not names:
+        if allow_empty and not values:
+            return []
         raise ValueError("No connections found. Use NAME_HOST, NAME_USER, NAME_PASSWORD and NAME_DIRECTORY with KEY=value syntax.")
     profiles = []
     for name in sorted(names):
